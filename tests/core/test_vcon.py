@@ -648,3 +648,20 @@ def test_add_tag_completes_a_dict_bodied_tags_attachment():
         _CREATED_AT, 0, 0, "application/json")
     assert att["encoding"] == "json"
     assert json.loads(att["body"]) == ["source:siprec", "b:2"]
+
+
+@pytest.mark.parametrize("value, expected", [
+    ("2026-10-11T17:27:00.273606593+00:00", "2026-10-11T17:27:00.273606593+00:00"),
+    ("2026-10-11t17:27:00z", "2026-10-11T17:27:00Z"),
+    ("2026-10-11T17:27:00-00:00", "2026-10-11T17:27:00-00:00"),
+    ("2026-10-11T17:27:00Z\n", None),                    # $ would match this
+    ("２０２６-10-11T17:27:00Z", None),                   # \d would match these
+    ("2026-10-11T17:27:00", None),
+    ("2026-10-11T24:00:00Z", None),
+    ("2026-10-11", None),
+    (1791739620, None),
+])
+def test_rfc3339_date(value, expected):
+    from vcon import rfc3339_date
+
+    assert rfc3339_date(value) == expected

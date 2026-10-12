@@ -349,3 +349,31 @@ def test_elasticsearch_indexes_a_first_dialog_without_start(fake_redis):
                for c in es_module.Elasticsearch.return_value.index.call_args_list}
     assert indexed["vcon_dialog"]["started_at"] is None
     assert indexed["vcon_dialog"]["type"] == "transfer"
+
+
+# --- created_at letter case ---------------------------------------------------
+
+
+@pytest.mark.parametrize("sent_created_at, stored_created_at", [
+    # RFC 3339 section 5.6 NOTE allows lower-case t/z. core-04's Date type
+    # (RFC 8620 section 1.4) requires upper case, and Python 3.12
+    # datetime.fromisoformat (the server's own readers) rejects lower case.
+    # Upper-casing keeps every digit the client sent.
+    ("2026-10-11t17:27:00.273606593z", "2026-10-11T17:27:00.273606593Z"),
+    ("2026-10-11T17:27:00z", "2026-10-11T17:27:00Z"),
+    ("2026-10-11t17:27:00.273606593+00:00", "2026-10-11T17:27:00.273606593+00:00"),
+])
+@pytest.mark.parametrize("route", sorted(POSTERS))
+def test_lower_case_t_and_z_are_upper_cased_not_truncated(
+    fake_redis, route, sent_created_at, stored_created_at
+):
+    from datetime import datetime
+
+    post, status = POSTERS[route]
+    sent = _sent_vcon()
+    sent["created_at"] = sent_created_at
+    assert post(copy.deepcopy(sent)).status_code == status
+    _, stored = fake_redis
+    got = stored[f"vcon:{sent['uuid']}"]["created_at"]
+    assert got == stored_created_at
+    datetime.fromisoformat(got)
