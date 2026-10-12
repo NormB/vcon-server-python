@@ -230,3 +230,83 @@ def test_client_sent_values_are_kept_including_explicit_null(fake_redis):
     assert _post_external(copy.deepcopy(sent)).status_code == 204
     _, stored = fake_redis
     assert stored[f"vcon:{sent['uuid']}"] == sent
+
+
+# --- Readers of the stored vCon ---------------------------------------------
+# Before 62ba6b4 every DialogEntry/PartyEntry field was stored, as null when
+# the client did not send it, so readers that index those keys with [] or test
+# them with ``in`` relied on the null. These tests drive the readers with
+# exactly what the API now stores.
+
+
+def _stored_after_post(fake_redis, sent):
+    assert _post_external(copy.deepcopy(sent)).status_code == 204
+    _, stored = fake_redis
+    return stored[f"vcon:{sent['uuid']}"]
+
+
+def _signed_url_dialog(fake_redis, signature, **extra):
+    sent = _sent_vcon()
+    dialog = sent["dialog"][0]
+    dialog.pop("body")
+    dialog.pop("encoding")
+    dialog["url"] = "https://media.example.invalid/a.wav"
+    dialog["signature"] = signature
+    dialog.update(extra)
+    return _stored_after_post(fake_redis, sent)["dialog"][0]
+
+
+def _get_file_content(module_name, dialog, content=b"RIFF"):
+    import importlib
+
+    module = importlib.import_module(f"links.{module_name}")
+    response = MagicMock(status_code=200, content=content)
+    with patch.object(module.requests, "get", return_value=response):
+        return module.get_file_content(dialog)
+
+
+WHISPER_LINKS = ["groq_whisper", "hugging_face_whisper"]
+
+
+@pytest.mark.parametrize("module_name", WHISPER_LINKS)
+def test_signed_url_dialog_without_alg_is_refused(fake_redis, module_name):
+    # A dialog that carries a signature must be verified, or refused. Before
+    # 62ba6b4 alg was stored as null, so the check ran and refused "None";
+    # with alg absent, ``"signature" in d and "alg" in d`` was False and the
+    # downloaded content came back unverified.
+    dialog = _signed_url_dialog(fake_redis, "not-the-hash")
+    assert "alg" not in dialog
+    with pytest.raises(Exception, match="Unsupported hash algorithm: None"):
+        _get_file_content(module_name, dialog)
+
+
+@pytest.mark.parametrize("module_name", WHISPER_LINKS)
+def test_signed_url_dialog_with_null_alg_is_refused(fake_redis, module_name):
+    # 62ba6b4 keeps a member the client sent as null.
+    dialog = _signed_url_dialog(fake_redis, "not-the-hash", alg=None)
+    assert dialog["alg"] is None
+    with pytest.raises(Exception, match="Unsupported hash algorithm: None"):
+        _get_file_content(module_name, dialog)
+
+
+@pytest.mark.parametrize("module_name", WHISPER_LINKS)
+def test_signed_url_dialog_with_sha512_is_still_verified(fake_redis, module_name):
+    import base64
+    import hashlib
+
+    good = base64.urlsafe_b64encode(hashlib.sha512(b"RIFF").digest()).decode()
+    assert _get_file_content(
+        module_name, _signed_url_dialog(fake_redis, good, alg="SHA-512")) == b"RIFF"
+    with pytest.raises(Exception, match="File signature verification failed"):
+        _get_file_content(
+            module_name, _signed_url_dialog(fake_redis, "not-the-hash", alg="SHA-512"))
+
+
+@pytest.mark.parametrize("module_name", WHISPER_LINKS)
+def test_unsigned_url_dialog_is_returned(fake_redis, module_name):
+    sent = _sent_vcon()
+    sent["dialog"][0].pop("body")
+    sent["dialog"][0].pop("encoding")
+    sent["dialog"][0]["url"] = "https://media.example.invalid/a.wav"
+    dialog = _stored_after_post(fake_redis, sent)["dialog"][0]
+    assert _get_file_content(module_name, dialog) == b"RIFF"
