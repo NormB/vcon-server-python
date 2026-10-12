@@ -327,3 +327,25 @@ def test_deepgram_skips_an_inline_recording_without_url(fake_redis):
         result = deepgram_link.run(sent["uuid"], "deepgram", {"DEEPGRAM_KEY": "k"})
     assert result == sent["uuid"]
     transcribe.assert_not_called()
+
+
+def test_elasticsearch_indexes_a_first_dialog_without_start(fake_redis):
+    # core-04 section 4.3.2: "The start parameter is optional for the
+    # "transfer" type Dialog Object". Before 62ba6b4 the API stored start as
+    # null; now it is absent, and dialog[0]["start"] raised KeyError.
+    from storage import elasticsearch as es_storage
+
+    sent = _minimal_vcon()
+    sent["parties"] = [{"name": "a"}]
+    sent["dialog"] = [{"type": "transfer", "transferee": 0}]
+    stored_dict = _stored_after_post(fake_redis, sent)
+    assert "start" not in stored_dict["dialog"][0]
+    opts = {"url": "http://es.example.invalid:9200", "username": "u", "password": "p"}
+    with patch.object(es_storage, "VconRedis") as vcon_redis_cls, \
+         patch.object(es_storage, "elasticsearch") as es_module:
+        vcon_redis_cls.return_value.get_vcon.return_value = LinkVcon(stored_dict)
+        es_storage.save(sent["uuid"], opts)
+    indexed = {c.kwargs["index"]: c.kwargs["document"]
+               for c in es_module.Elasticsearch.return_value.index.call_args_list}
+    assert indexed["vcon_dialog"]["started_at"] is None
+    assert indexed["vcon_dialog"]["type"] == "transfer"
