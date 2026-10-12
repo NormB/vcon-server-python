@@ -310,3 +310,20 @@ def test_unsigned_url_dialog_is_returned(fake_redis, module_name):
     sent["dialog"][0]["url"] = "https://media.example.invalid/a.wav"
     dialog = _stored_after_post(fake_redis, sent)["dialog"][0]
     assert _get_file_content(module_name, dialog) == b"RIFF"
+
+
+def test_deepgram_skips_an_inline_recording_without_url(fake_redis):
+    # sipnab sends type=recording with an inline body and no url. Before
+    # 62ba6b4 url was stored as null and the link skipped the dialog; it must
+    # still skip it, not raise KeyError and fail the chain.
+    from links import deepgram_link
+
+    sent = _sent_vcon()
+    stored_dict = _stored_after_post(fake_redis, sent)
+    assert "url" not in stored_dict["dialog"][0]
+    with patch.object(deepgram_link, "VconRedis") as vcon_redis_cls, \
+         patch.object(deepgram_link, "transcribe_dg") as transcribe:
+        vcon_redis_cls.return_value.get_vcon.return_value = LinkVcon(stored_dict)
+        result = deepgram_link.run(sent["uuid"], "deepgram", {"DEEPGRAM_KEY": "k"})
+    assert result == sent["uuid"]
+    transcribe.assert_not_called()
