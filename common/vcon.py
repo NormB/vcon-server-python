@@ -206,11 +206,13 @@ class Vcon:
           4.4.2) and the vCon's created_at for an existing one, whose
           exchange time is unknown; the current time when created_at is not
           an RFC 3339 date-time.
-        - ``party`` / ``dialog``: index 0, the first party / dialog. Tags
-          describe the whole vCon, not one party or dialog, so the first
-          entry is a placeholder reference. When the vCon has no parties
-          (or no dialog) the member is left out: an index into an empty
-          array would point at nothing.
+        - ``party`` / ``dialog``: index 0, the convention vcon-lib 0.10.0
+          uses for an attachment that names no party or dialog. It is a
+          convention, not provenance: section 4.4.3 asks for the party that
+          contributed the attachment, and the conserver that adds tags is not
+          a party of the vCon. When the vCon has no parties (or no dialog)
+          the member is left out: an index into an empty array would point
+          at nothing, and a validator reports the missing member.
         """
         def fill(member, value):
             if attachment.get(member) is None:
