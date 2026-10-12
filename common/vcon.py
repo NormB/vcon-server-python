@@ -17,6 +17,20 @@ UUID8_DOMAIN_NAME = os.getenv("UUID8_DOMAIN_NAME", "strolid.com")
 _logger = logging.getLogger(__name__)
 
 
+def rfc3339_now(now: Optional[datetime] = None) -> str:
+    """``now`` (default: the current time) as a core-04 ``Date`` in UTC.
+
+    draft-ietf-vcon-vcon-core-04 section 2.2 defines Date as an RFC 3339
+    date-time as defined for the Date type in JMAP (RFC 8620) section 1.4,
+    which also requires the time-secfrac to be omitted if zero. Milliseconds,
+    with a ``+00:00`` offset.
+    """
+    now = (now or datetime.now(UTC)).astimezone(UTC)
+    if now.microsecond < 1000:
+        return now.isoformat(timespec="seconds")
+    return now.isoformat(timespec="milliseconds")
+
+
 class Vcon:
     def __init__(self, vcon_dict={}):
         # Defensive: production logs show callers occasionally pass a
@@ -52,7 +66,7 @@ class Vcon:
         vcon_dict = {
             "uuid": cls.uuid8_domain_name("strolid.com"),
             "vcon": "0.0.1",
-            "created_at": datetime.now(UTC).isoformat()[:-3] + "+00:00",
+            "created_at": rfc3339_now(),
             "redacted": {},
             "group": [],
             "parties": [],

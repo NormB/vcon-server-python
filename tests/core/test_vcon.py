@@ -34,6 +34,30 @@ def test_build_new():
     assert vcon.created_at is not None
 
 
+def test_build_new_created_at_is_rfc3339():
+    # core-04 section 4.1.5: created_at is a Date, an RFC 3339 date-time.
+    # isoformat()[:-3] + "+00:00" assumed a naive datetime; on an aware one
+    # it produced "...+00+00:00".
+    created_at = Vcon.build_new().created_at
+    assert re.match(
+        r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?\+00:00\Z", created_at), created_at
+    parsed = datetime.fromisoformat(created_at)
+    assert parsed.utcoffset().total_seconds() == 0
+    assert abs((datetime.now(timezone.utc) - parsed).total_seconds()) < 60
+
+
+@pytest.mark.parametrize("now, expected", [
+    (datetime(2026, 10, 11, 17, 27, 0, 273606, tzinfo=timezone.utc), "2026-10-11T17:27:00.273+00:00"),
+    # JMAP (RFC 8620) section 1.4, which core-04's Date type cites: the
+    # time-secfrac MUST be omitted if zero.
+    (datetime(2026, 10, 11, 17, 27, 0, 999, tzinfo=timezone.utc), "2026-10-11T17:27:00+00:00"),
+])
+def test_rfc3339_now_formats_milliseconds_and_omits_a_zero_fraction(now, expected):
+    from vcon import rfc3339_now
+
+    assert rfc3339_now(now) == expected
+
+
 def test_tags():
     vcon = Vcon.build_new()
     assert vcon.tags is None
