@@ -435,6 +435,8 @@ def test_add_tag_new_attachment_has_core04_members():
     assert att["party"] == 0
     assert att["dialog"] == 0
     assert _RFC3339_UTC.match(att["start"]), att["start"]
+    # start is written to the millisecond (rfc3339_now).
+    before = before.replace(microsecond=before.microsecond // 1000 * 1000)
     assert before <= datetime.fromisoformat(att["start"]) <= after
 
 
@@ -480,3 +482,68 @@ def test_add_tag_existing_attachment_values_unchanged_missing_keys_added():
     assert att["dialog"] == 0
     assert att["mediatype"] == "application/json"
     assert json.loads(att["body"]) == ["old:1", "new:2"]
+
+
+# --- start of a tags attachment: new = now, backfilled = created_at ---------
+# core-04 section 4.4.2: start is "the date and time that the Attachment Object
+# was sent/exchanged". For a new tags attachment that is now. For an existing
+# one without start the time is unknown; the vCon's created_at does not depend
+# on when a link happens to touch the attachment.
+
+_CREATED_AT = "2026-10-11T17:27:00.273606593+00:00"
+
+
+def _vcon_created_at(created_at, *, parties=({"name": "a"},), dialog=({"type": "text"},)):
+    d = {"uuid": "u", "vcon": "0.4.0", "parties": list(parties),
+         "dialog": list(dialog), "attachments": []}
+    if created_at is not None:
+        d["created_at"] = created_at
+    return Vcon(d)
+
+
+def _with_untimed_tags(vcon):
+    vcon.vcon_dict["attachments"].append(
+        {"purpose": "tags", "body": json.dumps(["old:1"]), "encoding": "json"})
+    return vcon
+
+
+def test_add_tag_backfills_start_from_created_at_not_from_now():
+    v = _with_untimed_tags(_vcon_created_at(_CREATED_AT))
+    v.add_tag("new", "2")
+    assert v.find_attachment_by_purpose("tags")["start"] == _CREATED_AT
+
+
+def test_add_tag_backfill_upper_cases_a_lower_case_created_at():
+    # RFC 3339 section 5.6 allows t/z; core-04's Date (JMAP section 1.4)
+    # requires upper case.
+    v = _with_untimed_tags(_vcon_created_at("2026-10-11t17:27:00.5z"))
+    v.add_tag("new", "2")
+    assert v.find_attachment_by_purpose("tags")["start"] == "2026-10-11T17:27:00.5Z"
+
+
+@pytest.mark.parametrize("created_at", [
+    "2026-10-11T00:00:00",                  # no offset: not RFC 3339
+    "2026-10-12T00:10:40.503486+00+00:00",  # what build_new() used to write
+    "2026-13-11T00:00:00Z",                 # month 13
+    "2026-10-11T00:00:00Z\n",
+    1791739620,                             # not a string
+    None,                                   # member missing
+])
+def test_add_tag_backfill_falls_back_to_now_when_created_at_is_unusable(created_at):
+    v = _with_untimed_tags(_vcon_created_at(created_at))
+    before = datetime.now(timezone.utc)
+    v.add_tag("k", "v")
+    after = datetime.now(timezone.utc)
+    start = v.find_attachment_by_purpose("tags")["start"]
+    assert _RFC3339_UTC.match(start), start
+    assert before.replace(microsecond=0) <= datetime.fromisoformat(start) <= after
+
+
+def test_add_tag_new_attachment_start_is_now_not_created_at():
+    v = _vcon_created_at(_CREATED_AT)
+    before = datetime.now(timezone.utc)
+    v.add_tag("k", "v")
+    after = datetime.now(timezone.utc)
+    start = v.find_attachment_by_purpose("tags")["start"]
+    assert start != _CREATED_AT
+    assert before.replace(microsecond=0) <= datetime.fromisoformat(start) <= after

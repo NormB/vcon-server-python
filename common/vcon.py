@@ -10,11 +10,39 @@ from datetime import datetime, UTC
 from pydash import get as _get
 import base64
 import os
+import re
 
 _LAST_V8_TIMESTAMP = None
 UUID8_DOMAIN_NAME = os.getenv("UUID8_DOMAIN_NAME", "strolid.com")
 
 _logger = logging.getLogger(__name__)
+
+
+# RFC 3339 section 5.6 date-time. RFC 3339 allows lower-case ``t``/``z``;
+# rfc3339_date upper-cases them. ``\Z``, not ``$`` (which also matches before
+# a trailing newline); ASCII digits only.
+_RFC3339_DATE_TIME = re.compile(
+    r"^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2})\Z"
+)
+
+
+def rfc3339_date(value) -> Optional[str]:
+    """``value`` as a core-04 ``Date``, or None when it is not one.
+
+    draft-ietf-vcon-vcon-core-04 section 2.2: a Date is an RFC 3339 date
+    string as defined for the Date type in JMAP (RFC 8620) section 1.4,
+    whose letters "MUST be uppercase". A string that is an RFC 3339
+    date-time is returned upper-cased with every digit kept; anything else
+    (no offset, out-of-range fields, not a string) gives None.
+    """
+    if not isinstance(value, str) or not _RFC3339_DATE_TIME.match(value):
+        return None
+    value = value.upper()
+    try:
+        datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return value
 
 
 def rfc3339_now(now: Optional[datetime] = None) -> str:
@@ -140,7 +168,12 @@ class Vcon:
             # writes use the spec-current key; lookup tolerates both.
             tags_attachment = {"purpose": "tags"}
             self.vcon_dict.setdefault("attachments", []).append(tags_attachment)
-        self._complete_tags_attachment(tags_attachment)
+            start = rfc3339_now()
+        else:
+            # The exchange time of an existing attachment is unknown. The
+            # vCon's created_at does not depend on when a link touches it.
+            start = rfc3339_date(self.vcon_dict.get("created_at")) or rfc3339_now()
+        self._complete_tags_attachment(tags_attachment, start=start)
         # Decode existing body so a prior add_tag (or a Redis round-trip
         # via VconRedis._enforce_spec_on_write) round-trips cleanly. Write
         # back as spec-correct ``encoding=json`` + stringified list, per
@@ -158,7 +191,7 @@ class Vcon:
         tags_attachment["body"] = json.dumps(tags)
         tags_attachment["encoding"] = "json"
 
-    def _complete_tags_attachment(self, attachment):
+    def _complete_tags_attachment(self, attachment, *, start):
         """Add the core-04 Attachment members a tags attachment lacks.
 
         draft-ietf-vcon-vcon-core-04 §4.4 requires ``start``, ``party`` and
@@ -167,7 +200,11 @@ class Vcon:
         values already present are never changed.
 
         - ``mediatype``: ``application/json`` (the body is a JSON list).
-        - ``start``: the current UTC time, RFC 3339.
+        - ``start``: the value the caller passes. add_tag passes the current
+          time for a new attachment (the time it is exchanged, section
+          4.4.2) and the vCon's created_at for an existing one, whose
+          exchange time is unknown; the current time when created_at is not
+          an RFC 3339 date-time.
         - ``party`` / ``dialog``: index 0, the first party / dialog. Tags
           describe the whole vCon, not one party or dialog, so the first
           entry is a placeholder reference. When the vCon has no parties
@@ -175,7 +212,7 @@ class Vcon:
           array would point at nothing.
         """
         attachment.setdefault("mediatype", "application/json")
-        attachment.setdefault("start", datetime.now(UTC).isoformat())
+        attachment.setdefault("start", start)
         if self.vcon_dict.get("parties"):
             attachment.setdefault("party", 0)
         if self.vcon_dict.get("dialog"):
