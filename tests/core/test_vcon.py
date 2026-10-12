@@ -608,3 +608,43 @@ def test_add_attachment_omits_party_and_dialog_indexes_that_would_dangle():
     v.add_attachment(body={"k": "v"}, type="notes")
     att = v.attachments[0]
     assert "party" not in att and "dialog" not in att
+
+
+# --- other shapes of an existing tags attachment ----------------------------
+
+
+def test_add_tag_fills_party_and_dialog_once_the_arrays_have_entries():
+    v = _vcon_created_at(_CREATED_AT, parties=(), dialog=())
+    v.add_tag("first", "1")
+    att = v.find_attachment_by_purpose("tags")
+    assert "party" not in att and "dialog" not in att
+    v.vcon_dict["parties"].append({"name": "a"})
+    v.vcon_dict["dialog"].append({"type": "text"})
+    v.add_tag("second", "2")
+    assert att["party"] == 0 and att["dialog"] == 0
+    assert json.loads(att["body"]) == ["first:1", "second:2"]
+
+
+def test_add_tag_completes_a_legacy_type_tags_attachment():
+    v = _vcon_created_at(_CREATED_AT)
+    v.vcon_dict["attachments"].append(
+        {"type": "tags", "body": json.dumps(["a:1"]), "encoding": "json"})
+    v.add_tag("b", "2")
+    att = v.vcon_dict["attachments"][0]
+    assert len(v.vcon_dict["attachments"]) == 1
+    assert (att["start"], att["party"], att["dialog"], att["mediatype"]) == (
+        _CREATED_AT, 0, 0, "application/json")
+    assert json.loads(att["body"]) == ["a:1", "b:2"]
+
+
+def test_add_tag_completes_a_dict_bodied_tags_attachment():
+    # CON-737: a producer wrote purpose="tags" with a dict body.
+    v = _vcon_created_at(_CREATED_AT)
+    v.vcon_dict["attachments"].append(
+        {"purpose": "tags", "body": {"source": "siprec"}, "encoding": "none"})
+    v.add_tag("b", "2")
+    att = v.find_attachment_by_purpose("tags")
+    assert (att["start"], att["party"], att["dialog"], att["mediatype"]) == (
+        _CREATED_AT, 0, 0, "application/json")
+    assert att["encoding"] == "json"
+    assert json.loads(att["body"]) == ["source:siprec", "b:2"]
