@@ -143,3 +143,9 @@ def test_tag_link_output_read_back_from_redis_validates():
     assert len(tags) == 1
     assert json.loads(tags[0]["body"]) == ["a:1", "b:2"]
     assert read_back["created_at"] == "2026-10-11T17:27:00.273606593+00:00"
+
+
+def test_add_attachment_json_validates_after_store():
+    vcon = base_vcon()
+    vcon.add_attachment(body={"k": "v"}, type="notes")
+    assert errors(stored(vcon)) == []

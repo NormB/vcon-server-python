@@ -82,7 +82,8 @@ def test_add_attachment_keeps_freeform_string_body_unchanged():
     vcon = Vcon.build_new()
     vcon.add_attachment(body="just text", type="note", encoding="none")
     attachment = vcon.find_attachment_by_purpose("note")
-    assert attachment == {"type": "note", "body": "just text", "encoding": "none"}
+    assert {k: attachment[k] for k in ("type", "body", "encoding")} == {
+        "type": "note", "body": "just text", "encoding": "none"}
 
 
 def test_add_analysis():
@@ -133,7 +134,8 @@ def test_find_attachment_by_type():
     vcon.add_attachment(body={"key": "value"}, type="test_type")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", DeprecationWarning)
-        assert vcon.find_attachment_by_type("test_type") == {
+        found = vcon.find_attachment_by_type("test_type")
+        assert {k: found[k] for k in ("type", "body", "encoding")} == {
             "type": "test_type",
             "body": json.dumps({"key": "value"}),
             "encoding": "json",
@@ -575,3 +577,34 @@ def test_add_tag_keeps_falsy_non_null_values():
     v.add_tag("k", "v")
     att = v.find_attachment_by_purpose("tags")
     assert (att["start"], att["mediatype"], att["party"], att["dialog"]) == ("", "", 0, 0)
+
+
+# --- add_attachment gets the same core-04 members ---------------------------
+
+
+def test_add_attachment_has_core04_members():
+    v = _vcon_created_at(_CREATED_AT)
+    before = datetime.now(timezone.utc).replace(microsecond=0)
+    v.add_attachment(body={"k": "v"}, type="notes")
+    after = datetime.now(timezone.utc)
+    att = v.attachments[0]
+    assert att["mediatype"] == "application/json"
+    assert att["party"] == 0 and att["dialog"] == 0
+    assert _RFC3339_UTC.match(att["start"]), att["start"]
+    assert before <= datetime.fromisoformat(att["start"]) <= after
+
+
+def test_add_attachment_leaves_mediatype_out_when_it_is_unknown():
+    # For encoding none/base64url the media type of the body is not known.
+    v = _vcon_created_at(_CREATED_AT)
+    v.add_attachment(body="just text", type="note", encoding="none")
+    att = v.attachments[0]
+    assert "mediatype" not in att
+    assert att["party"] == 0 and att["dialog"] == 0 and "start" in att
+
+
+def test_add_attachment_omits_party_and_dialog_indexes_that_would_dangle():
+    v = _vcon_created_at(_CREATED_AT, parties=(), dialog=())
+    v.add_attachment(body={"k": "v"}, type="notes")
+    att = v.attachments[0]
+    assert "party" not in att and "dialog" not in att

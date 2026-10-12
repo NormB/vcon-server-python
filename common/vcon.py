@@ -173,7 +173,7 @@ class Vcon:
             # The exchange time of an existing attachment is unknown. The
             # vCon's created_at does not depend on when a link touches it.
             start = rfc3339_date(self.vcon_dict.get("created_at")) or rfc3339_now()
-        self._complete_tags_attachment(tags_attachment, start=start)
+        self._complete_attachment(tags_attachment, start=start, mediatype="application/json")
         # Decode existing body so a prior add_tag (or a Redis round-trip
         # via VconRedis._enforce_spec_on_write) round-trips cleanly. Write
         # back as spec-correct ``encoding=json`` + stringified list, per
@@ -191,8 +191,8 @@ class Vcon:
         tags_attachment["body"] = json.dumps(tags)
         tags_attachment["encoding"] = "json"
 
-    def _complete_tags_attachment(self, attachment, *, start):
-        """Add the core-04 Attachment members a tags attachment lacks.
+    def _complete_attachment(self, attachment, *, start, mediatype=None):
+        """Add the core-04 Attachment members ``attachment`` lacks.
 
         draft-ietf-vcon-vcon-core-04 §4.4 requires ``start``, ``party`` and
         ``dialog`` on every Attachment Object, and §4.4.5 requires
@@ -200,8 +200,10 @@ class Vcon:
         as null (none of these members' types admits null), is filled; any
         other value already present is never changed.
 
-        - ``mediatype``: ``application/json`` (the body is a JSON list).
-        - ``start``: the value the caller passes. add_tag passes the current
+        - ``mediatype``: the value the caller passes, when it knows one
+          (add_tag: ``application/json``, the body is a JSON list).
+        - ``start``: the value the caller passes. add_attachment passes the
+          current time. add_tag passes the current
           time for a new attachment (the time it is exchanged, section
           4.4.2) and the vCon's created_at for an existing one, whose
           exchange time is unknown; the current time when created_at is not
@@ -218,7 +220,8 @@ class Vcon:
             if attachment.get(member) is None:
                 attachment[member] = value
 
-        fill("mediatype", "application/json")
+        if mediatype is not None:
+            fill("mediatype", mediatype)
         fill("start", start)
         if self.vcon_dict.get("parties"):
             fill("party", 0)
@@ -278,11 +281,19 @@ class Vcon:
             except Exception as e:
                 raise Exception("Invalid base64url body: ", e)
 
-        self.vcon_dict["attachments"].append({
+        attachment = {
             "type": type,
             "body": body,
             "encoding": encoding,
-        })
+        }
+        # For encoding none/base64url the media type of the body is unknown,
+        # so it is left out.
+        self._complete_attachment(
+            attachment,
+            start=rfc3339_now(),
+            mediatype="application/json" if encoding == "json" else None,
+        )
+        self.vcon_dict["attachments"].append(attachment)
 
     def find_analysis_by_type(self, type):  # TODO fix to search for specific dialog id if it's passed
         return next((a for a in self.vcon_dict["analysis"] if a["type"] == type), None)
