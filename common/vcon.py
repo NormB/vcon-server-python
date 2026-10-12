@@ -196,8 +196,9 @@ class Vcon:
 
         draft-ietf-vcon-vcon-core-04 §4.4 requires ``start``, ``party`` and
         ``dialog`` on every Attachment Object, and §4.4.5 requires
-        ``mediatype`` on an inline one. Only missing members are added;
-        values already present are never changed.
+        ``mediatype`` on an inline one. A member that is missing, or present
+        as null (none of these members' types admits null), is filled; any
+        other value already present is never changed.
 
         - ``mediatype``: ``application/json`` (the body is a JSON list).
         - ``start``: the value the caller passes. add_tag passes the current
@@ -211,12 +212,16 @@ class Vcon:
           (or no dialog) the member is left out: an index into an empty
           array would point at nothing.
         """
-        attachment.setdefault("mediatype", "application/json")
-        attachment.setdefault("start", start)
+        def fill(member, value):
+            if attachment.get(member) is None:
+                attachment[member] = value
+
+        fill("mediatype", "application/json")
+        fill("start", start)
         if self.vcon_dict.get("parties"):
-            attachment.setdefault("party", 0)
+            fill("party", 0)
         if self.vcon_dict.get("dialog"):
-            attachment.setdefault("dialog", 0)
+            fill("dialog", 0)
 
     def find_attachment_by_purpose(self, purpose):
         # IETF vCon spec 0.4.0 attachment lookup. Matches `purpose` first

@@ -547,3 +547,31 @@ def test_add_tag_new_attachment_start_is_now_not_created_at():
     start = v.find_attachment_by_purpose("tags")["start"]
     assert start != _CREATED_AT
     assert before.replace(microsecond=0) <= datetime.fromisoformat(start) <= after
+
+
+@pytest.mark.parametrize("member, filled", [
+    ("start", _CREATED_AT),       # an existing attachment: created_at
+    ("party", 0),
+    ("dialog", 0),
+    ("mediatype", "application/json"),
+])
+def test_add_tag_fills_a_member_present_as_null(member, filled):
+    # core-04 types these members (Date, UnsignedInt, Mediatype); null is none
+    # of them. Since 62ba6b4 the API keeps a client's explicit null, so
+    # {"purpose": "tags", "party": null} can reach add_tag.
+    v = _vcon_created_at(_CREATED_AT)
+    v.vcon_dict["attachments"].append(
+        {"purpose": "tags", "body": json.dumps([]), "encoding": "json", member: None})
+    v.add_tag("k", "v")
+    assert v.find_attachment_by_purpose("tags")[member] == filled
+
+
+def test_add_tag_keeps_falsy_non_null_values():
+    # Only null counts as absent; 0 and "" are values and are never changed.
+    v = _vcon_created_at(_CREATED_AT, parties=({"name": "a"}, {"name": "b"}))
+    v.vcon_dict["attachments"].append(
+        {"purpose": "tags", "body": json.dumps([]), "encoding": "json",
+         "start": "", "mediatype": "", "party": 0, "dialog": 0})
+    v.add_tag("k", "v")
+    att = v.find_attachment_by_purpose("tags")
+    assert (att["start"], att["mediatype"], att["party"], att["dialog"]) == ("", "", 0, 0)
