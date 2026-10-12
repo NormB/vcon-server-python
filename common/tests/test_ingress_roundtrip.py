@@ -377,3 +377,32 @@ def test_lower_case_t_and_z_are_upper_cased_not_truncated(
     got = stored[f"vcon:{sent['uuid']}"]["created_at"]
     assert got == stored_created_at
     datetime.fromisoformat(got)
+
+
+# --- duration ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("duration, stored_json", [
+    (120, "120"),
+    (120.5, "120.5"),
+    (120.0, "120.0"),
+    (0, "0"),
+])
+@pytest.mark.parametrize("route", sorted(POSTERS))
+def test_duration_is_stored_as_the_number_sent(fake_redis, route, duration, stored_json):
+    # core-04 section 4.3.3: duration is "UnsignedInt" | "UnsignedFloat".
+    # Python's 120 == 120.0, so the dict-equality tests above cannot see an
+    # int turned into a float; compare the JSON text.
+    post, status = POSTERS[route]
+    sent = _sent_vcon()
+    sent["dialog"][0]["duration"] = duration
+    assert post(copy.deepcopy(sent)).status_code == status
+    _, stored = fake_redis
+    assert json.dumps(stored[f"vcon:{sent['uuid']}"]["dialog"][0]["duration"]) == stored_json
+
+
+@pytest.mark.parametrize("duration", [-1, -0.5, "abc"])
+def test_duration_is_still_validated(fake_redis, duration):
+    sent = _sent_vcon()
+    sent["dialog"][0]["duration"] = duration
+    assert _post_external(sent).status_code == 422

@@ -23,7 +23,7 @@ storage backend again.
 import os
 import re
 import traceback
-from typing import Annotated, Dict, List, Optional
+from typing import Annotated, Dict, List, Optional, Union
 from uuid import UUID
 from datetime import datetime
 
@@ -313,7 +313,9 @@ class DialogEntry(BaseModel):
     """A single dialog entry within a vCon."""
     model_config = ConfigDict(extra='allow')
 
-    duration: Optional[float] = None
+    # core-04 section 4.3.3: "UnsignedInt" | "UnsignedFloat". int first, so
+    # an integer the client sent is stored as an integer, not as 120.0.
+    duration: Optional[Union[int, float]] = None
     start:    Optional[str]   = None
     parties:  Optional[List[int]] = None
     url:      Optional[str]   = None
